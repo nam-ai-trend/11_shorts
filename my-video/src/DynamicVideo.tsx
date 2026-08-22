@@ -36,6 +36,7 @@ export const dynamicVideoSchema = z.object({
     })
   ),
   durationInFrames: z.number(),
+  videoFileName: z.string().optional(),
 });
 
 type DynamicVideoProps = z.infer<typeof dynamicVideoSchema>;
@@ -63,8 +64,7 @@ const SubtitleOverlay: React.FC<{
       style={{
         display: "flex",
         alignItems: "center",
-        justifyContent: "flex-end",
-        paddingBottom: "80px",
+        justifyContent: "center",
         pointerEvents: "none",
         zIndex: 100,
       }}
@@ -75,7 +75,7 @@ const SubtitleOverlay: React.FC<{
           textShadow: "0 2px 8px rgba(0,0,0,0.9)",
           backgroundColor: "rgba(0, 0, 0, 0.65)",
           color: "#ffffff",
-          fontSize: "42px",
+          fontSize: "63px",
           fontWeight: "bold",
           textAlign: "center",
           padding: "16px 36px",
@@ -151,38 +151,54 @@ const SceneVideo: React.FC<{
 export const DynamicVideo: React.FC<DynamicVideoProps> = ({
   folderName,
   sceneData,
+  videoFileName,
 }) => {
   const audioSrc = staticFile(`outputs/${folderName}/output_1.2x.wav`);
+  const backgroundVideoSrc = videoFileName
+    ? staticFile(`outputs/${folderName}/${videoFileName}`)
+    : null;
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000" }}>
       {/* 1. Combined Background Audio Track */}
       {folderName && <Audio src={audioSrc} />}
 
-      {/* 2. Sequence layer for each scene's video */}
-      {sceneData.map((scene, index) => {
-        // 이전 씬의 end 프레임을 시작점으로 잡아서 1프레임의 빈 틈도 없도록Contiguous하게 프레임 계산
-        const startFrame = index === 0 
-          ? 0 
-          : Math.round(sceneData[index - 1].end * 30);
-        
-        const endFrame = Math.round(scene.end * 30);
-        const duration = endFrame - startFrame;
+      {/* 2. Video layer (Single background video or sequential scene videos) */}
+      {backgroundVideoSrc ? (
+        <Video
+          src={backgroundVideoSrc}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+          }}
+          muted
+        />
+      ) : (
+        sceneData.map((scene, index) => {
+          // 이전 씬의 end 프레임을 시작점으로 잡아서 1프레임의 빈 틈도 없도록Contiguous하게 프레임 계산
+          const startFrame = index === 0 
+            ? 0 
+            : Math.round(sceneData[index - 1].end * 30);
+          
+          const endFrame = Math.round(scene.end * 30);
+          const duration = endFrame - startFrame;
 
-        return (
-          <Sequence
-            key={scene.scene_id}
-            from={startFrame}
-            durationInFrames={duration}
-          >
-            <SceneVideo
-              folderName={folderName}
-              sceneId={scene.scene_id}
-              hasVideo={scene.has_video || false}
-            />
-          </Sequence>
-        );
-      })}
+          return (
+            <Sequence
+              key={scene.scene_id}
+              from={startFrame}
+              durationInFrames={duration}
+            >
+              <SceneVideo
+                folderName={folderName}
+                sceneId={scene.scene_id}
+                hasVideo={scene.has_video || false}
+              />
+            </Sequence>
+          );
+        })
+      )}
 
       {/* 3. Global Subtitles Overlay */}
       <SubtitleOverlay sceneData={sceneData} />

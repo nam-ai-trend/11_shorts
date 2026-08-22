@@ -133,57 +133,117 @@ def main():
     # 오버헤드를 막기 위한 최소 1프레임 보장
     duration_in_frames = max(1, duration_in_frames)
 
-    # 4. 각 씬 비디오 트랜스코딩 최적화 (CFR 30fps, 오디오 제거, In-place 덮어쓰기)
-    print("[*] 씬 비디오 파일 최적화 검사 중...")
-    for scene in scene_data:
-        scene_id = scene.get("scene_id")
-        video_filename = f"scene{scene_id}.mp4"
-        orig_filename = f"scene{scene_id}.orig.mp4"
-        
-        video_path = os.path.join(folder_path, video_filename)
+    # 4. 비디오 트랜스코딩 최적화
+    print("[*] 비디오 파일 최적화 검사 중...")
+    
+    # 단일 배경 비디오 파일 검색 (video.mov, video.mp4 등)
+    video_extensions = ["mp4", "mov", "mkv", "webm", "avi"]
+    single_video_file = None
+    single_video_path = None
+    
+    for ext in video_extensions:
+        p = os.path.join(folder_path, f"video.{ext}")
+        if os.path.exists(p):
+            single_video_file = f"video.{ext}"
+            single_video_path = p
+            break
+
+    if single_video_path:
+        # 단일 비디오 최적화 진행 (CFR 30fps, GOP=1, 오디오 제거)
+        video_filename = single_video_file
+        ext = single_video_file.split(".")[-1]
+        orig_filename = f"video.orig.{ext}"
         orig_path = os.path.join(folder_path, orig_filename)
-        temp_video_path = os.path.join(folder_path, f"scene{scene_id}.transcode_temp.mp4")
+        temp_video_path = os.path.join(folder_path, f"video.transcode_temp.{ext}")
         
-        # 기존에 생성된 백업 파일(.orig.mp4)이 있다면 깔끔하게 삭제
         if os.path.exists(orig_path):
             try:
                 os.remove(orig_path)
                 print(f"[*] 기존 백업 파일 삭제 완료: {orig_filename}")
             except Exception as e:
                 print(f"[!] 기존 백업 파일 삭제 실패 ({orig_filename}): {e}")
-        
-        if os.path.exists(video_path):
-            # 오디오가 남아있거나, 혹은 모든 프레임이 키프레임이 아닌 경우(GOP > 1) 최적화 트랜스코딩 진행
-            # GOP=1(All-Intra)로 만들어주어야 브라우저 단에서 프레임 탐색(seek) 시 잔떨림이나 렉이 발생하지 않습니다.
-            needs_transcode = has_audio_stream(video_path) or not is_all_keyframes(video_path)
+                
+        needs_transcode = has_audio_stream(single_video_path) or not is_all_keyframes(single_video_path)
+        if needs_transcode:
+            print(f"[*] {video_filename} 최적화 및 GOP=1 변환 진행 중...")
+            try:
+                import shutil
+                shutil.copy2(single_video_path, orig_path)
+                print(f"[*] 원본 백업 파일 생성 완료: {orig_filename}")
+
+                cmd = [
+                    "ffmpeg", "-i", single_video_path,
+                    "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p",
+                    "-profile:v", "high",
+                    "-level:v", "4.0",
+                    "-g", "1",  # 모든 프레임을 키프레임으로 강제 적용
+                    "-movflags", "+faststart",
+                    "-r", str(FPS),
+                    "-vsync", "cfr",
+                    "-an",  # 오디오 스트림 제거
+                    temp_video_path, "-y"
+                ]
+                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+                os.replace(temp_video_path, single_video_path)
+                print(f"[+] {video_filename} 최적화 완료 (H264 CFR 30fps + GOP=1 + Muted)")
+            except Exception as e:
+                print(f"[!] {video_filename} 최적화 실패: {e}")
+                if os.path.exists(temp_video_path):
+                    os.remove(temp_video_path)
+        else:
+            print(f"[*] {video_filename} 이미 최적화되어 있습니다. (건너뜀)")
             
-            if needs_transcode:
-                print(f"[*] {video_filename} 최적화 및 GOP=1 변환 진행 중...")
+    else:
+        # 기존 개별 씬 비디오 트랜스코딩 최적화
+        for scene in scene_data:
+            scene_id = scene.get("scene_id")
+            video_filename = f"scene{scene_id}.mp4"
+            orig_filename = f"scene{scene_id}.orig.mp4"
+            
+            video_path = os.path.join(folder_path, video_filename)
+            orig_path = os.path.join(folder_path, orig_filename)
+            temp_video_path = os.path.join(folder_path, f"scene{scene_id}.transcode_temp.mp4")
+            
+            if os.path.exists(orig_path):
                 try:
-                    # 1. 임시 파일로 H264 CFR 30fps, GOP=1(-g 1), 오디오 제거(-an) 트랜스코딩 수행
-                    cmd = [
-                        "ffmpeg", "-i", video_path,
-                        "-c:v", "libx264",
-                        "-pix_fmt", "yuv420p",
-                        "-profile:v", "high",
-                        "-level:v", "4.0",
-                        "-g", "1",  # 리모션 프레임 캡처 정확도를 위해 모든 프레임을 키프레임으로 강제 적용 (butter-smooth)
-                        "-movflags", "+faststart",
-                        "-r", str(FPS),
-                        "-an",  # 오디오 스트림 제거
-                        temp_video_path, "-y"
-                    ]
-                    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-                    
-                    # 2. 원본 파일을 임시 파일로 덮어쓰기
-                    os.replace(temp_video_path, video_path)
-                    print(f"[+] {video_filename} 최적화 완료 (H264 CFR 30fps + GOP=1 + Muted)")
+                    os.remove(orig_path)
+                    print(f"[*] 기존 백업 파일 삭제 완료: {orig_filename}")
                 except Exception as e:
-                    print(f"[!] {video_filename} 최적화 실패: {e}")
-                    if os.path.exists(temp_video_path):
-                        os.remove(temp_video_path)
-            else:
-                print(f"[*] {video_filename} 이미 최적화되어 있습니다. (건너뜀)")
+                    print(f"[!] 기존 백업 파일 삭제 실패 ({orig_filename}): {e}")
+            
+            if os.path.exists(video_path):
+                needs_transcode = has_audio_stream(video_path) or not is_all_keyframes(video_path)
+                
+                if needs_transcode:
+                    print(f"[*] {video_filename} 최적화 및 GOP=1 변환 진행 중...")
+                    try:
+                        import shutil
+                        shutil.copy2(video_path, orig_path)
+                        print(f"[*] 원본 백업 파일 생성 완료: {orig_filename}")
+
+                        cmd = [
+                            "ffmpeg", "-i", video_path,
+                            "-c:v", "libx264",
+                            "-pix_fmt", "yuv420p",
+                            "-profile:v", "high",
+                            "-level:v", "4.0",
+                            "-g", "1",
+                            "-movflags", "+faststart",
+                            "-r", str(FPS),
+                            "-vsync", "cfr",
+                            "-an",
+                            temp_video_path, "-y"
+                        ]
+                        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+                        os.replace(temp_video_path, video_path)
+                        print(f"[+] {video_filename} 최적화 완료 (H264 CFR 30fps + GOP=1 + Muted)")
+                    except Exception as e:
+                        print(f"[!] {video_filename} 최적화 실패: {e}")
+                        if os.path.exists(temp_video_path):
+                            os.remove(temp_video_path)
+                else:
+                    print(f"[*] {video_filename} 이미 최적화되어 있습니다. (건너뜀)")
 
     # 5. 임시 props JSON 생성
     folder_name = os.path.basename(folder_path)
@@ -199,6 +259,9 @@ def main():
         "sceneData": scene_data,
         "durationInFrames": duration_in_frames
     }
+    
+    if single_video_file:
+        props_data["videoFileName"] = single_video_file
 
     temp_props_path = os.path.join(folder_path, "temp_props.json")
     with open(temp_props_path, "w", encoding="utf-8") as f:
@@ -207,11 +270,14 @@ def main():
     # 5. 리모션 렌더링 명령 실행
     output_video_path = os.path.join(folder_path, "output.mp4")
     
+    # composition id는 언더바(_)를 허용하지 않으므로 하이픈(-)으로 치환
+    composition_id = folder_name.replace("_", "-")
+    
     # 렌더링 도중 폰트나 Rspack 관련 경고 등으로 터미널이 혼잡할 수 있으므로, standard CLI 실행
-    # npx remotion render DynamicVideo <output_path> --props=<props_path>
+    # npx remotion render <composition_id> <output_path> --props=<props_path>
     cmd = [
         "npx", "remotion", "render",
-        "DynamicVideo",
+        composition_id,
         output_video_path,
         f"--props={temp_props_path}",
         "--yes"

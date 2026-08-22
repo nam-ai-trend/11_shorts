@@ -1,6 +1,8 @@
-# Motion Video Editor (Remotion & Local TTS Pipeline)
+# Motion Video Editor (Local TTS & Short Subtitle Pipeline)
 
-이 프로젝트는 대본(`script.md`)을 바탕으로 **로컬 Qwen3-TTS를 통한 음성 합성**, **OpenAI Whisper 및 LLM 기반의 자막 씬 정렬**, 그리고 **Remotion을 활용한 최종 비디오 자동 렌더링**을 수행하는 자동화 파이프라인입니다.
+이 프로젝트는 대본(`script.md`)을 바탕으로 **로컬 Qwen3-TTS를 통한 고품질 음성 합성** 및 **OpenAI Whisper & LLM 기반의 쇼츠 최적화 자막 씬 분할(scene_data.json)**을 수행하는 자막 및 음성 리소스 자동 생성 파이프라인입니다.
+
+비디오 렌더링 공정은 필수 단계가 아니며, 이후에 필요에 따라 개별적으로 실행 및 합성할 수 있는 하이브리드 구조를 가집니다.
 
 ---
 
@@ -52,44 +54,60 @@ pip install requests openai python-dotenv
 
 ---
 
-## 🎬 파이프라인 실행 방법
+## 🎬 파이프라인 실행 방법 (음성 및 자막 씬 생성)
 
-전체 공정은 **[음성 생성] ➡️ [자막/씬 데이터 매핑] ➡️ [비디오 렌더링]** 순서로 진행됩니다.
+대본(`script.md`)을 준비하여 실행하면, 렌더링 전 단계인 **1.2배속 음성 파일 및 쇼츠에 최적화된 짧은 자막 데이터**까지만 자동으로 생성합니다.
 
 ### 1단계: 대본 작성
 루트의 `outputs/` 폴더 내에 작업 폴더(예: `outputs/my_project`)를 생성하고, 그 안에 `script.md` 파일을 작성해 넣습니다.
 
 ### 2단계: 파이프라인 실행
-준비한 폴더 경로(`outputs/my_project`)를 인자로 주어 아래 스크립트를 차례대로 실행합니다.
+준비한 폴더 경로(`outputs/my_project`)를 인자로 주어 아래 스크립트를 순차적으로 실행하여 `output_1.2x.wav`, `raw_stt.json`, `scene_data.json`을 생성합니다.
 
 ```bash
 # 1. 로컬 TTS 서버 호출을 통한 음성 생성 (1.2배속 wav 파일 생성)
 python3 .agents/skills/tts-generate/scripts/generate.py outputs/my_project
 
-# 2. Whisper STT 분석 및 대본 기반 자막 씬 데이터(scene_data.json) 생성
+# 2. Whisper STT 분석 및 쇼츠용 2~4단어 단위 자막 데이터(scene_data.json) 생성
 python3 .agents/skills/stt-scene-align/scripts/align.py outputs/my_project
-
-# 3. Remotion을 통한 씬 영상 합성 및 최종 비디오(output.mp4) 렌더링
-python3 .agents/skills/remotion-render/scripts/render.py outputs/my_project
 ```
 > **Tip:** 인자를 전달하지 않으면 `outputs/` 폴더 내에서 아직 처리되지 않은 가장 최신의 하위 폴더를 자동으로 찾아 처리합니다.
 
 ---
 
+## 🎬 (선택) 개별 비디오 렌더링 방법
+
+1단계와 2단계를 마친 후, 최종 비디오 파일(`.mp4`)로 구워내고 싶을 때만 아래 단계를 **별개로 실행**합니다.
+
+1. 배경에 사용할 영상 파일(예: `video.mov` 또는 `video.mp4`)을 해당 작업 폴더에 `video.mov` 혹은 `video.mp4` 이름으로 넣어둡니다.
+2. 아래 렌더링 스크립트를 단독 실행하여 최종 비디오(`output.mp4`)를 생성합니다. (음성과 자막이 9:16 세로 해상도, 63px 글자 크기로 화면 정중앙에 합성됩니다.)
+
+```bash
+# 3. 단일 배경 비디오와 오디오+자막 결합하여 최종 9:16 비디오(output.mp4) 렌더링
+python3 .agents/skills/remotion-render/scripts/render.py outputs/my_project
+```
+
+---
+
 ## 🖥️ 리모션 스튜디오 프리뷰 실행
-렌더링하기 전에 리모션 브라우저(Remotion Studio)를 통해 실시간으로 자막 위치와 씬 전환을 미리 보고 싶다면 아래 명령어를 사용하세요.
+렌더링하기 전에 리모션 브라우저(Remotion Studio)를 통해 실시간으로 자막 위치와 싱크를 미리 보고 싶다면 아래 명령어를 사용하세요.
 
 ```bash
 cd my-video
 npm run dev
 ```
-명령어를 실행하면 웹 브라우저(`http://localhost:3000`)를 통해 비디오를 미리 볼 수 있습니다.
+명령어를 실행하면 웹 브라우저(`http://localhost:3003`)를 통해 비디오와 자막 오버레이를 미리 볼 수 있습니다. (컴포지션 목록에서 해당 폴더명과 매치되는 컴포지션 ID(예: `260821-hbmshorts`)를 선택하세요.)
 
 ---
 
 ## 📂 최종 산출물 구성 (`outputs/작업폴더/`)
+
+### 파이프라인 기본 생성물
 * `script.md`: 원본 대본
 * `output_1.2x.wav`: Qwen3-TTS가 생성한 1.2배속 오디오
 * `raw_stt.json`: Whisper STT 원본 타임라인
-* `scene_data.json`: 최종 자막 씬 정보 (싱크 시간 포함)
-* `output.mp4`: 최종 렌더링 완료된 자막+음성 결합 비디오 파일
+* `scene_data.json`: 최종 쇼츠 자막 씬 정보 (싱크 시간 포함, 겹침 방지 보간 완료)
+
+### 개별 렌더링 시 필요 및 생성물
+* `video.mov` (또는 `video.mp4` 등): 배경 영상 파일 (사용자가 직접 폴더에 배치)
+* `output.mp4`: 최종 렌더링 완료된 자막+음성 결합 비디오 파일 (렌더링 스크립트 실행 후 생성)

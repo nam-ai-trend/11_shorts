@@ -25,24 +25,31 @@ def refine_text_llm(segments, script_text):
     stt_combined = "\n".join(stt_texts)
     
     prompt = """
-    원본 대본을 참고하여 STT 결과를 자막용으로 교정하고, 자연스러운 자막 호흡을 위해 분할된 조각들을 병합하세요.
+    원본 대본을 참고하여 STT 결과를 자막용으로 교정하고, 모바일 쇼츠 영상에 어울리도록 자막의 호흡을 아주 짧고 직관적으로 쪼개어 구성하세요.
     
-    [교정 및 병합 가이드라인]
-    1. 숫자 및 단위 교정 (예: 칠십 퍼센트 -> 70%)
-    2. 고유명사 교정 (예: 에이아이 -> AI, 쥐스택 -> G-Stack, 슈퍼파워스 -> Superpowers)
-    3. 중요: 한국어 조사, 어미, 합성어 등이 segment 경계에서 어색하게 쪼개진 경우(예: "첫" / "번째", "던져" / "주면", "학습" / "하고", "안" / "들인" 등), 인접한 segment들을 하나로 합쳐서 자연스러운 자막 문구로 만드세요.
-    4. 병합한 자막 텍스트와 함께, 병합에 사용된 원래 STT segments의 인덱스 번호 배열(indices)을 반환해야 합니다.
-    5. 반환 형식은 반드시 아래 예시와 같은 JSON 배열 형식이어야 합니다. 마크다운 백틱(```json)을 제외한 다른 설명 텍스트는 일체 출력하지 마세요.
+    [교정 및 분할 가이드라인]
+    1. **자막 길이 제한**: 한 화면에 표시될 각 자막 텍스트는 2~4단어 내외(어절 수 2~4개, 15자 이내)로 아주 짧아야 합니다. (예: "데이터를 많이 넣으려고", "AI 소프트웨어를", "혁신이 일어날 거라고")
+    2. **의미 단위 분할**: 조사나 어미 등이 중간에 뜬금없이 끊기지 않도록 주어, 목적어, 서술어 등 한국어의 의미적 호흡(의미 단위)을 철저히 고려하여 자연스럽게 문장을 쪼개세요.
+       - 나쁜 예: "전 세계" / "기업 10곳 중" / "9곳이 AI를" / "쓰고 있습니다." (의미 호흡 어색)
+       - 좋은 예: "전 세계 기업 중" / "10곳 중 9곳이" / "AI를 쓰고 있습니다."
+    3. **정밀한 인덱스 매핑**: 각 쪼개진 자막 텍스트가 원래 STT 결과의 어떤 segment(들)에 해당하는지 인덱스 번호 배열(indices)을 정확히 매핑하여 반환하세요. 보통 한 자막당 매핑되는 인덱스는 1~2개 내외여야 합니다.
+    4. 숫자 및 단위 교정 (예: 칠십 퍼센트 -> 70%)
+    5. 고유명사 교정 (예: 에이아이 -> AI, 쥐스택 -> G-Stack, 슈퍼파워스 -> Superpowers)
+    6. 반환 형식은 반드시 아래 예시와 같은 JSON 배열 형식이어야 합니다. 마크다운 백틱(```json)을 제외한 다른 설명 텍스트는 일체 출력하지 마세요.
     
     [반환 형식 예시]
     [
       {
-        "text": "전 세계 기업 10곳 중 9곳이 AI를 쓰고 있습니다.",
+        "text": "전 세계 기업 중",
         "indices": [0]
       },
       {
-        "text": "많은 경영진이 값비싼 AI 소프트웨어 면허증만 사서 직원들에게 던져주면 혁신이 일어날 거라고 믿습니다.",
-        "indices": [3, 4]
+        "text": "10곳 중 9곳이",
+        "indices": [1]
+      },
+      {
+        "text": "AI를 쓰고 있습니다.",
+        "indices": [2]
       }
     ]
     
@@ -94,26 +101,70 @@ def main():
         print(f"[!] LLM 교정/병합 실패. 기본 STT 결과를 사용합니다. 에러: {e}")
         refined_blocks = [{"text": seg.text, "indices": [i]} for i, seg in enumerate(segments)]
     
-    print(f"[*] 씬 그룹화 중 (한 문장 단위 1씬 구성)...")
+    print(f"[*] 씬 그룹화 중 (쇼츠 자막 단위 씬 분할)...")
+    
+    # 1. 각 segment를 참조하는 블록들의 인덱스 매핑 생성
+    # segment_index -> list of refined_block_index
+    seg_to_blocks = {}
+    for block_idx, block in enumerate(refined_blocks):
+        for seg_idx in block["indices"]:
+            if 0 <= seg_idx < len(segments):
+                if seg_idx not in seg_to_blocks:
+                    seg_to_blocks[seg_idx] = []
+                seg_to_blocks[seg_idx].append(block_idx)
+
+    # 2. 각 segment를 텍스트 길이에 따라 시간 분할
+    # block_idx -> { seg_idx: (sub_start, sub_end) }
+    block_seg_times = {}
+    for seg_idx, block_indices in seg_to_blocks.items():
+        seg = segments[seg_idx]
+        total_duration = seg.end - seg.start
+        
+        # 각 블록의 해당 segment 매핑 텍스트 가중치 계산 (공백 제외 글자 수)
+        weights = []
+        for b_idx in block_indices:
+            text_len = max(1, len(refined_blocks[b_idx]["text"].replace(" ", "")))
+            weights.append(text_len)
+            
+        total_weight = sum(weights)
+        
+        current_offset = 0.0
+        for i, b_idx in enumerate(block_indices):
+            weight = weights[i]
+            duration = total_duration * (weight / total_weight)
+            
+            sub_start = seg.start + current_offset
+            sub_end = sub_start + duration
+            current_offset += duration
+            
+            if b_idx not in block_seg_times:
+                block_seg_times[b_idx] = {}
+            block_seg_times[b_idx][seg_idx] = (sub_start, sub_end)
+
+    # 3. 각 블록의 최종 start/end 계산 (참조하는 segment들의 sub-time 범위 조합)
     scenes = []
     scene_id = 1
     
-    for block in refined_blocks:
+    for block_idx, block in enumerate(refined_blocks):
         text = block["text"]
         indices = block["indices"]
         
-        if not indices:
-            continue
-            
-        # 안전장치: 인덱스가 segments 범위를 벗어나는 것 방지
         valid_indices = [idx for idx in indices if 0 <= idx < len(segments)]
         if not valid_indices:
             continue
             
-        start = round(segments[valid_indices[0]].start, 2)
-        end = round(segments[valid_indices[-1]].end, 2)
+        # 첫 번째 segment에서의 분할 시작 시간
+        first_seg = valid_indices[0]
+        start = block_seg_times[block_idx][first_seg][0]
         
-        # 한 문장(1 블록) 단위로 씬을 바로 생성하여 추가
+        # 마지막 segment에서의 분할 종료 시간
+        last_seg = valid_indices[-1]
+        end = block_seg_times[block_idx][last_seg][1]
+        
+        # 소수점 둘째 자리 반올림
+        start = round(start, 2)
+        end = round(end, 2)
+        
         scenes.append(create_scene(scene_id, [{"text": text, "start": start, "end": end}]))
         scene_id += 1
     
