@@ -3,8 +3,17 @@ import { Composition, getInputProps } from "remotion";
 import { HelloWorld, myCompSchema } from "./HelloWorld";
 import { Logo, myCompSchema2 } from "./HelloWorld/Logo";
 import { DynamicVideo, dynamicVideoSchema } from "./DynamicVideo";
+import sceneData260823 from "../../outputs/260823_shorts/scene_data.json";
 
 // Each <Composition> is an entry in the sidebar!
+
+const DYNAMIC_VIDEO_260823_PROPS = {
+  folderName: "260823_shorts",
+  videoFileName: "video.mov",
+  durationInFrames: 1173,
+  sceneData: sceneData260823,
+  disableAudio: true,
+};
 
 const DYNAMIC_VIDEO_DEFAULT_PROPS = {
   folderName: "260821_hbmshorts",
@@ -406,22 +415,35 @@ const DYNAMIC_VIDEO_DEFAULT_PROPS = {
 
 export const RemotionRoot: React.FC = () => {
   const inputProps = getInputProps() as any;
-  const durationInFrames = Math.max(
-    1,
-    inputProps.durationInFrames || DYNAMIC_VIDEO_DEFAULT_PROPS.durationInFrames || 300
-  );
 
   return (
     <>
       <Composition
         id="260821-hbmshorts"
         component={DynamicVideo}
-        durationInFrames={durationInFrames}
+        durationInFrames={Math.max(
+          1,
+          inputProps.durationInFrames || DYNAMIC_VIDEO_DEFAULT_PROPS.durationInFrames || 300
+        )}
         fps={30}
         width={1080}
         height={1920}
         schema={dynamicVideoSchema}
         defaultProps={DYNAMIC_VIDEO_DEFAULT_PROPS}
+      />
+
+      <Composition
+        id="260823-shorts"
+        component={DynamicVideo}
+        durationInFrames={Math.max(
+          1,
+          inputProps.durationInFrames || DYNAMIC_VIDEO_260823_PROPS.durationInFrames || 300
+        )}
+        fps={30}
+        width={1080}
+        height={1920}
+        schema={dynamicVideoSchema}
+        defaultProps={DYNAMIC_VIDEO_260823_PROPS}
       />
 
       <Composition

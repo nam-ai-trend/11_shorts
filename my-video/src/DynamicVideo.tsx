@@ -37,6 +37,7 @@ export const dynamicVideoSchema = z.object({
   ),
   durationInFrames: z.number(),
   videoFileName: z.string().optional(),
+  disableAudio: z.boolean().optional(),
 });
 
 type DynamicVideoProps = z.infer<typeof dynamicVideoSchema>;
@@ -152,6 +153,7 @@ export const DynamicVideo: React.FC<DynamicVideoProps> = ({
   folderName,
   sceneData,
   videoFileName,
+  disableAudio,
 }) => {
   const audioSrc = staticFile(`outputs/${folderName}/output_1.2x.wav`);
   const backgroundVideoSrc = videoFileName
@@ -161,7 +163,7 @@ export const DynamicVideo: React.FC<DynamicVideoProps> = ({
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000" }}>
       {/* 1. Combined Background Audio Track */}
-      {folderName && <Audio src={audioSrc} />}
+      {folderName && !disableAudio && <Audio src={audioSrc} />}
 
       {/* 2. Video layer (Single background video or sequential scene videos) */}
       {backgroundVideoSrc ? (
@@ -172,7 +174,7 @@ export const DynamicVideo: React.FC<DynamicVideoProps> = ({
             height: "100%",
             objectFit: "cover",
           }}
-          muted
+          muted={!disableAudio}
         />
       ) : (
         sceneData.map((scene, index) => {

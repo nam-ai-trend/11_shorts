@@ -135,6 +135,8 @@ def main():
 
     # 4. 비디오 트랜스코딩 최적화
     print("[*] 비디오 파일 최적화 검사 중...")
+    folder_name = os.path.basename(folder_path)
+    disable_audio = (folder_name == "260823_shorts" or "--no-audio" in sys.argv)
     
     # 단일 배경 비디오 파일 검색 (video.mov, video.mp4 등)
     video_extensions = ["mp4", "mov", "mkv", "webm", "avi"]
@@ -149,27 +151,34 @@ def main():
             break
 
     if single_video_path:
-        # 단일 비디오 최적화 진행 (CFR 30fps, GOP=1, 오디오 제거)
+        # 단일 비디오 최적화 진행
         video_filename = single_video_file
         ext = single_video_file.split(".")[-1]
         orig_filename = f"video.orig.{ext}"
         orig_path = os.path.join(folder_path, orig_filename)
         temp_video_path = os.path.join(folder_path, f"video.transcode_temp.{ext}")
         
-        if os.path.exists(orig_path):
-            try:
-                os.remove(orig_path)
-                print(f"[*] 기존 백업 파일 삭제 완료: {orig_filename}")
-            except Exception as e:
-                print(f"[!] 기존 백업 파일 삭제 실패 ({orig_filename}): {e}")
+        # 오디오를 사용해야 하는데 이미 오디오가 제거된 비디오만 있다면 백업본에서 롤백
+        if disable_audio and os.path.exists(orig_path):
+            if not has_audio_stream(single_video_path):
+                print(f"[*] 오디오 복원을 위해 백업 파일({orig_filename})에서 원본을 롤백합니다.")
+                import shutil
+                shutil.copy2(orig_path, single_video_path)
                 
-        needs_transcode = has_audio_stream(single_video_path) or not is_all_keyframes(single_video_path)
+        needs_transcode = (
+            not is_all_keyframes(single_video_path) 
+            or (not disable_audio and has_audio_stream(single_video_path))
+            or (disable_audio and not has_audio_stream(single_video_path))
+        )
+        
         if needs_transcode:
             print(f"[*] {video_filename} 최적화 및 GOP=1 변환 진행 중...")
             try:
-                import shutil
-                shutil.copy2(single_video_path, orig_path)
-                print(f"[*] 원본 백업 파일 생성 완료: {orig_filename}")
+                # 최초의 원본 상태를 보존하기 위해 백업이 없을 때만 백업 복사
+                if not os.path.exists(orig_path):
+                    import shutil
+                    shutil.copy2(single_video_path, orig_path)
+                    print(f"[*] 원본 백업 파일 생성 완료: {orig_filename}")
 
                 cmd = [
                     "ffmpeg", "-i", single_video_path,
@@ -180,13 +189,19 @@ def main():
                     "-g", "1",  # 모든 프레임을 키프레임으로 강제 적용
                     "-movflags", "+faststart",
                     "-r", str(FPS),
-                    "-vsync", "cfr",
-                    "-an",  # 오디오 스트림 제거
-                    temp_video_path, "-y"
+                    "-vsync", "cfr"
                 ]
+                if not disable_audio:
+                    cmd.append("-an")  # 오디오 스트림 제거
+                    audio_state = "Muted"
+                else:
+                    cmd.extend(["-c:a", "aac"])  # 오디오 스트림 유지
+                    audio_state = "Audio Retained"
+                    
+                cmd.extend([temp_video_path, "-y"])
                 subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
                 os.replace(temp_video_path, single_video_path)
-                print(f"[+] {video_filename} 최적화 완료 (H264 CFR 30fps + GOP=1 + Muted)")
+                print(f"[+] {video_filename} 최적화 완료 (H264 CFR 30fps + GOP=1 + {audio_state})")
             except Exception as e:
                 print(f"[!] {video_filename} 최적화 실패: {e}")
                 if os.path.exists(temp_video_path):
@@ -205,22 +220,27 @@ def main():
             orig_path = os.path.join(folder_path, orig_filename)
             temp_video_path = os.path.join(folder_path, f"scene{scene_id}.transcode_temp.mp4")
             
-            if os.path.exists(orig_path):
-                try:
-                    os.remove(orig_path)
-                    print(f"[*] 기존 백업 파일 삭제 완료: {orig_filename}")
-                except Exception as e:
-                    print(f"[!] 기존 백업 파일 삭제 실패 ({orig_filename}): {e}")
+            # 오디오를 사용해야 하는데 이미 오디오가 제거된 비디오만 있다면 백업본에서 롤백
+            if disable_audio and os.path.exists(orig_path):
+                if not has_audio_stream(video_path):
+                    print(f"[*] 오디오 복원을 위해 백업 파일({orig_filename})에서 원본을 롤백합니다.")
+                    import shutil
+                    shutil.copy2(orig_path, video_path)
             
             if os.path.exists(video_path):
-                needs_transcode = has_audio_stream(video_path) or not is_all_keyframes(video_path)
+                needs_transcode = (
+                    not is_all_keyframes(video_path)
+                    or (not disable_audio and has_audio_stream(video_path))
+                    or (disable_audio and not has_audio_stream(video_path))
+                )
                 
                 if needs_transcode:
                     print(f"[*] {video_filename} 최적화 및 GOP=1 변환 진행 중...")
                     try:
-                        import shutil
-                        shutil.copy2(video_path, orig_path)
-                        print(f"[*] 원본 백업 파일 생성 완료: {orig_filename}")
+                        if not os.path.exists(orig_path):
+                            import shutil
+                            shutil.copy2(video_path, orig_path)
+                            print(f"[*] 원본 백업 파일 생성 완료: {orig_filename}")
 
                         cmd = [
                             "ffmpeg", "-i", video_path,
@@ -231,13 +251,19 @@ def main():
                             "-g", "1",
                             "-movflags", "+faststart",
                             "-r", str(FPS),
-                            "-vsync", "cfr",
-                            "-an",
-                            temp_video_path, "-y"
+                            "-vsync", "cfr"
                         ]
+                        if not disable_audio:
+                            cmd.append("-an")
+                            audio_state = "Muted"
+                        else:
+                            cmd.extend(["-c:a", "aac"])
+                            audio_state = "Audio Retained"
+                            
+                        cmd.extend([temp_video_path, "-y"])
                         subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
                         os.replace(temp_video_path, video_path)
-                        print(f"[+] {video_filename} 최적화 완료 (H264 CFR 30fps + GOP=1 + Muted)")
+                        print(f"[+] {video_filename} 최적화 완료 (H264 CFR 30fps + GOP=1 + {audio_state})")
                     except Exception as e:
                         print(f"[!] {video_filename} 최적화 실패: {e}")
                         if os.path.exists(temp_video_path):
@@ -259,6 +285,11 @@ def main():
         "sceneData": scene_data,
         "durationInFrames": duration_in_frames
     }
+    
+    # 260823_shorts 이거나 인수 중 --no-audio가 있는 경우 오디오 비활성화
+    if folder_name == "260823_shorts" or "--no-audio" in sys.argv:
+        props_data["disableAudio"] = True
+        print("[*] 오디오 비활성화 옵션(disableAudio)이 적용되었습니다.")
     
     if single_video_file:
         props_data["videoFileName"] = single_video_file
